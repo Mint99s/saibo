@@ -31,37 +31,65 @@ def draw_glow(draw, x, y, radius, color, num_layers=3):
                      fill=glow_color)
 
 def create_motorcycle():
-    """Create motorcycle image with rider"""
+    """Create motorcycle image with rider - high contrast version"""
     width, height = 80, 120
     img = Image.new('RGBA', (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, 'RGBA')
     
-    # Motorcycle body (cyberpunk style)
-    # Main frame
-    draw.rectangle([20, 30, 60, 90], fill=CYBER_GRAY, outline=NEON_PINK, width=2)
+    # Bright glow effect first (for better visibility)
+    draw_glow(draw, 40, 60, 55, NEON_BLUE, 3)
+    draw_glow(draw, 40, 60, 45, NEON_PINK, 2)
     
-    # Front wheel
-    draw.ellipse([25, 10, 55, 40], fill=DARK_GRAY, outline=NEON_BLUE, width=2)
-    draw.ellipse([30, 15, 50, 35], fill=BLACK)
+    # Motorcycle body (bright high-contrast colors)
+    # Main frame - use a brighter, more distinct color
+    draw.rectangle([18, 28, 62, 92], fill=(10, 10, 30), outline=NEON_PINK, width=3)
     
-    # Rear wheel
-    draw.ellipse([25, 80, 55, 110], fill=DARK_GRAY, outline=NEON_BLUE, width=2)
-    draw.ellipse([30, 85, 50, 105], fill=BLACK)
+    # Inner frame accent
+    draw.rectangle([22, 32, 58, 88], fill=(20, 20, 50), outline=NEON_BLUE, width=1)
     
-    # Rider (simple silhouette)
-    # Body
-    draw.ellipse([30, 40, 50, 60], fill=NEON_PURPLE)
-    # Head
-    draw.ellipse([33, 25, 47, 39], fill=NEON_BLUE)
-    # Helmet visor
-    draw.rectangle([35, 28, 45, 35], fill=NEON_GREEN)
+    # Front wheel - bright outline
+    draw.ellipse([23, 8, 57, 42], fill=BLACK, outline=NEON_YELLOW, width=3)
+    draw.ellipse([28, 13, 52, 37], fill=(10, 10, 20), outline=NEON_GREEN, width=1)
+    # Wheel rim glow
+    draw.ellipse([33, 18, 47, 32], fill=NEON_BLUE)
     
-    # Neon lights on bike
-    draw.line([20, 50, 60, 50], fill=NEON_PINK, width=2)
-    draw.line([35, 40, 35, 90], fill=NEON_BLUE, width=1)
+    # Rear wheel - bright outline
+    draw.ellipse([23, 78, 57, 112], fill=BLACK, outline=NEON_YELLOW, width=3)
+    draw.ellipse([28, 83, 52, 107], fill=(10, 10, 20), outline=NEON_GREEN, width=1)
+    # Wheel rim glow
+    draw.ellipse([33, 88, 47, 102], fill=NEON_BLUE)
     
-    # Glow effect
-    draw_glow(draw, 40, 60, 50, NEON_PINK, 2)
+    # Rider (bright, high-visibility colors)
+    # Body - bright pink
+    draw.ellipse([28, 38, 52, 62], fill=NEON_PINK, outline=WHITE, width=2)
+    # Rider accent
+    draw.ellipse([32, 42, 48, 58], fill=(200, 0, 100))
+    
+    # Head - bright blue
+    draw.ellipse([31, 23, 49, 41], fill=NEON_BLUE, outline=WHITE, width=2)
+    # Helmet visor - bright green
+    draw.rectangle([33, 26, 47, 38], fill=NEON_GREEN, outline=WHITE, width=1)
+    
+    # Bright neon lights on bike (multiple for visibility)
+    # Horizontal neon strip
+    draw.line([18, 50, 62, 50], fill=NEON_PINK, width=4)
+    # Vertical neon strip
+    draw.line([40, 30, 40, 90], fill=NEON_BLUE, width=3)
+    # Diagonal accent lights
+    draw.line([22, 35, 35, 50], fill=NEON_GREEN, width=2)
+    draw.line([58, 35, 45, 50], fill=NEON_GREEN, width=2)
+    draw.line([22, 85, 35, 70], fill=NEON_YELLOW, width=2)
+    draw.line([58, 85, 45, 70], fill=NEON_YELLOW, width=2)
+    
+    # Headlight (bright white)
+    draw.ellipse([35, 5, 45, 15], fill=WHITE)
+    draw_glow(draw, 40, 10, 15, WHITE, 1)
+    
+    # Taillights (bright red)
+    draw.ellipse([30, 105, 38, 113], fill=(255, 0, 0))
+    draw.ellipse([42, 105, 50, 113], fill=(255, 0, 0))
+    draw_glow(draw, 34, 109, 10, (255, 0, 0), 1)
+    draw_glow(draw, 46, 109, 10, (255, 0, 0), 1)
     
     img.save(os.path.join(ASSETS_DIR, "player_bike.png"))
     return img

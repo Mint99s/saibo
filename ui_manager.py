@@ -48,13 +48,13 @@ class UIManager:
                           lambda: "playing"),
             "pause": Button(SCREEN_WIDTH - 200, 10, "assets/btn_pause.png", 
                           lambda: "paused"),
-            "resume": Button(SCREEN_WIDTH // 2 - 90, 350, "assets/btn_resume.png", 
+            "resume": Button(SCREEN_WIDTH // 2 - 90, 550, "assets/btn_resume.png", 
                            lambda: "playing"),
             "restart": Button(SCREEN_WIDTH // 2 - 90, 450, "assets/btn_restart.png", 
                             lambda: "restart"),
-            "quit": Button(SCREEN_WIDTH // 2 - 90, 550, "assets/btn_quit.png", 
+            "quit": Button(SCREEN_WIDTH // 2 - 90, 650, "assets/btn_quit.png", 
                          lambda: "quit"),
-            "upgrade": Button(20, 10, "assets/btn_upgrade.png", 
+            "upgrade": Button(SCREEN_WIDTH - 200, SCREEN_HEIGHT - 80, "assets/btn_upgrade.png", 
                             lambda: "upgrade"),
             "speed": Button(SCREEN_WIDTH // 2 - 90, 250, "assets/btn_speed.png", 
                           lambda: "upgrade_speed"),
@@ -372,8 +372,20 @@ class UIManager:
         
         elif self.game_state == "paused":
             self.draw_pause_menu()
+            # Temporarily move resume button for pause menu
+            original_resume_x = self.buttons["resume"].x
+            original_resume_y = self.buttons["resume"].y
+            self.buttons["resume"].x = SCREEN_WIDTH // 2 - 90
+            self.buttons["resume"].y = 350
+            self.buttons["resume"].rect.topleft = (self.buttons["resume"].x, self.buttons["resume"].y)
+            
             self.buttons["resume"].draw(self.screen)
             self.buttons["quit"].draw(self.screen)
+            
+            # Restore original position
+            self.buttons["resume"].x = original_resume_x
+            self.buttons["resume"].y = original_resume_y
+            self.buttons["resume"].rect.topleft = (self.buttons["resume"].x, self.buttons["resume"].y)
         
         elif self.game_state == "upgrade":
             # Draw overlay
@@ -381,6 +393,9 @@ class UIManager:
             overlay.set_alpha(200)
             overlay.fill(BLACK)
             self.screen.blit(overlay, (0, 0))
+            
+            # Draw upgrade info
+            # (This will be called separately from main.py)
             
             # Draw upgrade buttons
             self.buttons["speed"].draw(self.screen)

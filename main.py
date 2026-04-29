@@ -255,7 +255,7 @@ class Game:
         if self.game_state == "menu":
             self.ui_manager.draw_menu()
         
-        elif self.game_state in ["playing", "paused", "upgrade"]:
+        elif self.game_state in ["playing", "paused"]:
             # Draw map
             self.map_manager.draw(self.screen, self.camera_x, self.camera_y)
             
@@ -297,6 +297,9 @@ class Game:
                 if pygame.time.get_ticks() % 1000 < 500:
                     self.screen.blit(warning_surface, 
                                    (SCREEN_WIDTH // 2 - warning_surface.get_width() // 2, 70))
+        
+        elif self.game_state == "upgrade":
+            self.ui_manager.draw_upgrade_info(self.player)
         
         elif self.game_state == "game_over":
             self.ui_manager.draw_game_over(self.score, self.missions_completed)

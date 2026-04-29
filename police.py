@@ -7,7 +7,7 @@ class PoliceCar:
         self.x = x
         self.y = y
         self.map_manager = map_manager
-        self.angle = 0
+        self.angle = 0  # 0=up, 90=right, 180=down, 270=left
         self.speed = POLICE_SPEED
         self.is_chasing = False
         self.chase_target = None
@@ -21,6 +21,103 @@ class PoliceCar:
         # Siren animation
         self.siren_timer = 0
         self.siren_active = False
+        
+        # For intersection decision making
+        self.last_intersection = None
+        self.intersection_cooldown = 0
+        
+        # Tile size reference
+        self.tile_size = map_manager.tile_size
+    
+    def _get_tile_coords(self, x, y):
+        """Get tile coordinates from pixel coordinates"""
+        return (int(x // self.tile_size), int(y // self.tile_size))
+    
+    def _is_at_intersection(self):
+        """Check if police is at or near an intersection"""
+        tile_x, tile_y = self._get_tile_coords(self.x, self.y)
+        
+        # Get tile type
+        if 0 <= tile_y < self.map_manager.map_height and 0 <= tile_x < self.map_manager.map_width:
+            tile_type = self.map_manager.map_data[tile_y][tile_x]
+            return tile_type == self.map_manager.TILE_ROAD_INT
+        return False
+    
+    def _get_available_directions(self):
+        """Get available directions at current position"""
+        tile_x, tile_y = self._get_tile_coords(self.x, self.y)
+        
+        # Check all four directions
+        directions = []
+        
+        # Check up (decreasing y)
+        if tile_y - 1 >= 0:
+            tile_type = self.map_manager.map_data[tile_y - 1][tile_x]
+            if tile_type in [self.map_manager.TILE_ROAD_V, self.map_manager.TILE_ROAD_INT]:
+                directions.append(0)
+        
+        # Check right (increasing x)
+        if tile_x + 1 < self.map_manager.map_width:
+            tile_type = self.map_manager.map_data[tile_y][tile_x + 1]
+            if tile_type in [self.map_manager.TILE_ROAD_H, self.map_manager.TILE_ROAD_INT]:
+                directions.append(90)
+        
+        # Check down (increasing y)
+        if tile_y + 1 < self.map_manager.map_height:
+            tile_type = self.map_manager.map_data[tile_y + 1][tile_x]
+            if tile_type in [self.map_manager.TILE_ROAD_V, self.map_manager.TILE_ROAD_INT]:
+                directions.append(180)
+        
+        # Check left (decreasing x)
+        if tile_x - 1 >= 0:
+            tile_type = self.map_manager.map_data[tile_y][tile_x - 1]
+            if tile_type in [self.map_manager.TILE_ROAD_H, self.map_manager.TILE_ROAD_INT]:
+                directions.append(270)
+        
+        return directions
+    
+    def _get_best_direction_to_target(self, target_x, target_y):
+        """Choose the best direction to move towards target"""
+        available_directions = self._get_available_directions()
+        
+        if not available_directions:
+            return self.angle
+        
+        # If only one direction available (not intersection), take it
+        if len(available_directions) == 1:
+            return available_directions[0]
+        
+        # At intersection - calculate which direction gets us closer to target
+        best_direction = self.angle
+        best_score = float('inf')
+        
+        for direction in available_directions:
+            # Don't go backwards unless necessary
+            opposite_direction = (direction + 180) % 360
+            if opposite_direction == self.angle and len(available_directions) > 1:
+                continue
+            
+            # Simulate moving in this direction and see how close we get
+            radians = math.radians(direction - 90)
+            test_dist = self.tile_size * 2
+            test_x = self.x + math.cos(radians) * test_dist
+            test_y = self.y + math.sin(radians) * test_dist
+            
+            # Calculate distance to target from this test position
+            dist_to_target = math.sqrt(
+                (target_x - test_x) ** 2 + 
+                (target_y - test_y) ** 2
+            )
+            
+            if dist_to_target < best_score:
+                best_score = dist_to_target
+                best_direction = direction
+        
+        # If all directions are backwards (shouldn't happen), just pick first available
+        if best_direction == self.angle and len(available_directions) > 0:
+            best_direction = available_directions[0]
+        
+        return best_direction
     
     def update(self, player_x, player_y):
         # Calculate distance to player
@@ -33,53 +130,59 @@ class PoliceCar:
         else:
             self.is_chasing = False
         
+        # Update intersection cooldown
+        if self.intersection_cooldown > 0:
+            self.intersection_cooldown -= 1
+        
+        # Check if at intersection and can make a decision
+        at_intersection = self._is_at_intersection()
+        
         if self.is_chasing and self.chase_target:
-            # Calculate angle to target
-            target_angle = math.degrees(math.atan2(
-                self.chase_target[1] - self.y,
-                self.chase_target[0] - self.x
-            )) + 90
-            
-            # Smoothly rotate towards target
-            angle_diff = target_angle - self.angle
-            while angle_diff > 180:
-                angle_diff -= 360
-            while angle_diff < -180:
-                angle_diff += 360
-            
-            rotation_speed = 3
-            if abs(angle_diff) > rotation_speed:
-                if angle_diff > 0:
-                    self.angle += rotation_speed
-                else:
-                    self.angle -= rotation_speed
-            else:
-                self.angle = target_angle
-            
-            # Keep angle within 0-360
-            self.angle = self.angle % 360
-            
-            # Move forward
-            radians = math.radians(self.angle - 90)
-            new_x = self.x + math.cos(radians) * self.speed
-            new_y = self.y + math.sin(radians) * self.speed
-            
-            # Check if on road
-            if self.map_manager.is_on_road(new_x, new_y):
-                self.x = new_x
-                self.y = new_y
+            # When chasing, use improved pathfinding at intersections
+            if at_intersection and self.intersection_cooldown <= 0:
+                # Make decision at intersection
+                best_dir = self._get_best_direction_to_target(player_x, player_y)
+                if best_dir != self.angle:
+                    self.angle = best_dir
+                    self.intersection_cooldown = 30  # Prevent rapid direction changes
         else:
-            # Patrol mode - just move slowly forward
-            radians = math.radians(self.angle - 90)
-            new_x = self.x + math.cos(radians) * (self.speed * 0.5)
-            new_y = self.y + math.sin(radians) * (self.speed * 0.5)
-            
-            if not self.map_manager.is_on_road(new_x, new_y):
-                # Turn around if off road
-                self.angle = (self.angle + 180) % 360
-            else:
-                self.x = new_x
-                self.y = new_y
+            # Patrol mode - continue straight, turn at intersections
+            if at_intersection and self.intersection_cooldown <= 0:
+                # Randomly choose direction (not backwards)
+                available = self._get_available_directions()
+                if available:
+                    # Filter out backwards direction
+                    opposite = (self.angle + 180) % 360
+                    valid = [d for d in available if d != opposite]
+                    if valid:
+                        self.angle = random.choice(valid)
+                    else:
+                        self.angle = random.choice(available)
+                    self.intersection_cooldown = 30
+        
+        # Move forward
+        radians = math.radians(self.angle - 90)
+        move_speed = self.speed if self.is_chasing else self.speed * 0.5
+        new_x = self.x + math.cos(radians) * move_speed
+        new_y = self.y + math.sin(radians) * move_speed
+        
+        # Check if we can move to new position
+        if self.map_manager.is_on_road(new_x, new_y):
+            self.x = new_x
+            self.y = new_y
+        else:
+            # If can't move, try to turn
+            if self.intersection_cooldown <= 0:
+                available = self._get_available_directions()
+                if available:
+                    # Try turning
+                    opposite = (self.angle + 180) % 360
+                    valid = [d for d in available if d != opposite]
+                    if valid:
+                        self.angle = random.choice(valid)
+                    else:
+                        self.angle = random.choice(available)
+                    self.intersection_cooldown = 20
         
         # Update siren animation
         self.siren_timer += 1
@@ -110,6 +213,8 @@ class PoliceCar:
     
     def get_rect(self):
         return self.rect
+
+import random
 
 class PoliceManager:
     def __init__(self, map_manager):
