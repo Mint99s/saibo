@@ -1,5 +1,6 @@
 import pygame
 import math
+import random
 from config import *
 
 class PoliceCar:
@@ -7,7 +8,16 @@ class PoliceCar:
         self.x = x
         self.y = y
         self.map_manager = map_manager
-        self.angle = 0  # 0=up, 90=right, 180=down, 270=left
+        
+        # Direction constants
+        self.UP = 0
+        self.RIGHT = 90
+        self.DOWN = 180
+        self.LEFT = 270
+        
+        # Current direction (0=up, 90=right, 180=down, 270=left)
+        self.angle = random.choice([self.UP, self.RIGHT, self.DOWN, self.LEFT])
+        
         self.speed = POLICE_SPEED
         self.is_chasing = False
         self.chase_target = None
@@ -15,176 +25,263 @@ class PoliceCar:
         # Load image
         self.original_image = pygame.image.load("assets/police_car.png").convert_alpha()
         self.original_image = pygame.transform.scale(self.original_image, (POLICE_WIDTH, POLICE_HEIGHT))
-        self.image = self.original_image
+        self.image = pygame.transform.rotate(self.original_image, -self.angle)
         self.rect = self.image.get_rect(center=(self.x, self.y))
         
         # Siren animation
         self.siren_timer = 0
         self.siren_active = False
         
-        # For intersection decision making
-        self.last_intersection = None
-        self.intersection_cooldown = 0
-        
         # Tile size reference
         self.tile_size = map_manager.tile_size
+        
+        # Track current tile to detect when we enter a new tile
+        self.current_tile_x, self.current_tile_y = self._get_tile_coords(self.x, self.y)
+        
+        # Debug: track last decision
+        self.last_decision_frame = 0
     
     def _get_tile_coords(self, x, y):
         """Get tile coordinates from pixel coordinates"""
         return (int(x // self.tile_size), int(y // self.tile_size))
     
-    def _is_at_intersection(self):
-        """Check if police is at or near an intersection"""
-        tile_x, tile_y = self._get_tile_coords(self.x, self.y)
-        
-        # Get tile type
-        if 0 <= tile_y < self.map_manager.map_height and 0 <= tile_x < self.map_manager.map_width:
-            tile_type = self.map_manager.map_data[tile_y][tile_x]
-            return tile_type == self.map_manager.TILE_ROAD_INT
-        return False
-    
-    def _get_available_directions(self):
-        """Get available directions at current position"""
-        tile_x, tile_y = self._get_tile_coords(self.x, self.y)
+    def _get_road_neighbors(self, tile_x, tile_y):
+        """Get all road tiles adjacent to the given tile"""
+        neighbors = []
         
         # Check all four directions
-        directions = []
+        directions = [
+            (0, -1, self.UP),    # up
+            (1, 0, self.RIGHT),  # right
+            (0, 1, self.DOWN),   # down
+            (-1, 0, self.LEFT)   # left
+        ]
         
-        # Check up (decreasing y)
-        if tile_y - 1 >= 0:
-            tile_type = self.map_manager.map_data[tile_y - 1][tile_x]
-            if tile_type in [self.map_manager.TILE_ROAD_V, self.map_manager.TILE_ROAD_INT]:
-                directions.append(0)
+        for dx, dy, direction in directions:
+            nx = tile_x + dx
+            ny = tile_y + dy
+            
+            # Check bounds
+            if 0 <= ny < self.map_manager.map_height and 0 <= nx < self.map_manager.map_width:
+                tile_type = self.map_manager.map_data[ny][nx]
+                # Check if it's a road tile
+                if tile_type in [
+                    self.map_manager.TILE_ROAD_V, 
+                    self.map_manager.TILE_ROAD_H, 
+                    self.map_manager.TILE_ROAD_INT
+                ]:
+                    # Also check if the current tile allows movement in that direction
+                    current_tile_type = self.map_manager.map_data[tile_y][tile_x]
+                    
+                    # Check if current tile allows this direction
+                    can_move = False
+                    if current_tile_type == self.map_manager.TILE_ROAD_INT:
+                        can_move = True
+                    elif current_tile_type == self.map_manager.TILE_ROAD_V:
+                        can_move = direction in [self.UP, self.DOWN]
+                    elif current_tile_type == self.map_manager.TILE_ROAD_H:
+                        can_move = direction in [self.LEFT, self.RIGHT]
+                    elif current_tile_type == self.map_manager.TILE_SIDEWALK:
+                        # From sidewalk, can only go to adjacent road
+                        can_move = True
+                    
+                    if can_move:
+                        neighbors.append((nx, ny, direction))
         
-        # Check right (increasing x)
-        if tile_x + 1 < self.map_manager.map_width:
-            tile_type = self.map_manager.map_data[tile_y][tile_x + 1]
-            if tile_type in [self.map_manager.TILE_ROAD_H, self.map_manager.TILE_ROAD_INT]:
-                directions.append(90)
-        
-        # Check down (increasing y)
-        if tile_y + 1 < self.map_manager.map_height:
-            tile_type = self.map_manager.map_data[tile_y + 1][tile_x]
-            if tile_type in [self.map_manager.TILE_ROAD_V, self.map_manager.TILE_ROAD_INT]:
-                directions.append(180)
-        
-        # Check left (decreasing x)
-        if tile_x - 1 >= 0:
-            tile_type = self.map_manager.map_data[tile_y][tile_x - 1]
-            if tile_type in [self.map_manager.TILE_ROAD_H, self.map_manager.TILE_ROAD_INT]:
-                directions.append(270)
-        
-        return directions
+        return neighbors
     
-    def _get_best_direction_to_target(self, target_x, target_y):
-        """Choose the best direction to move towards target"""
-        available_directions = self._get_available_directions()
+    def _get_pixel_center(self, tile_x, tile_y):
+        """Get pixel coordinates of tile center"""
+        return (
+            tile_x * self.tile_size + self.tile_size // 2,
+            tile_y * self.tile_size + self.tile_size // 2
+        )
+    
+    def _choose_best_direction(self, player_x, player_y):
+        """Choose the direction that gets us closer to the player"""
+        tile_x, tile_y = self.current_tile_x, self.current_tile_y
         
-        if not available_directions:
+        # Get all possible directions we can move
+        neighbors = self._get_road_neighbors(tile_x, tile_y)
+        
+        if not neighbors:
             return self.angle
         
-        # If only one direction available (not intersection), take it
-        if len(available_directions) == 1:
-            return available_directions[0]
+        # Calculate opposite direction (to avoid unless necessary)
+        opposite = {
+            self.UP: self.DOWN,
+            self.DOWN: self.UP,
+            self.LEFT: self.RIGHT,
+            self.RIGHT: self.LEFT
+        }
         
-        # At intersection - calculate which direction gets us closer to target
-        best_direction = self.angle
+        opposite_dir = opposite.get(self.angle, self.angle)
+        
+        # Score each possible direction
         best_score = float('inf')
+        best_direction = self.angle
         
-        for direction in available_directions:
-            # Don't go backwards unless necessary
-            opposite_direction = (direction + 180) % 360
-            if opposite_direction == self.angle and len(available_directions) > 1:
-                continue
+        for nx, ny, direction in neighbors:
+            # Get pixel position of this neighbor's center
+            neighbor_center_x, neighbor_center_y = self._get_pixel_center(nx, ny)
             
-            # Simulate moving in this direction and see how close we get
-            radians = math.radians(direction - 90)
-            test_dist = self.tile_size * 2
-            test_x = self.x + math.cos(radians) * test_dist
-            test_y = self.y + math.sin(radians) * test_dist
-            
-            # Calculate distance to target from this test position
-            dist_to_target = math.sqrt(
-                (target_x - test_x) ** 2 + 
-                (target_y - test_y) ** 2
+            # Calculate distance from neighbor to player
+            dist_to_player = math.sqrt(
+                (player_x - neighbor_center_x) ** 2 + 
+                (player_y - neighbor_center_y) ** 2
             )
             
-            if dist_to_target < best_score:
-                best_score = dist_to_target
+            # Penalize going backwards
+            if direction == opposite_dir and len(neighbors) > 1:
+                dist_to_player *= 1000  # Heavily penalize U-turn
+            
+            # Also prefer moving in current direction if scores are close
+            if direction == self.angle:
+                dist_to_player *= 0.8  # Slight preference for continuing
+            
+            if dist_to_player < best_score:
+                best_score = dist_to_player
                 best_direction = direction
         
-        # If all directions are backwards (shouldn't happen), just pick first available
-        if best_direction == self.angle and len(available_directions) > 0:
-            best_direction = available_directions[0]
+        # If best direction is backwards and we have other options, re-evaluate
+        if best_direction == opposite_dir and len(neighbors) > 1:
+            # Find next best that's not backwards
+            for nx, ny, direction in neighbors:
+                if direction != opposite_dir:
+                    neighbor_center_x, neighbor_center_y = self._get_pixel_center(nx, ny)
+                    dist_to_player = math.sqrt(
+                        (player_x - neighbor_center_x) ** 2 + 
+                        (player_y - neighbor_center_y) ** 2
+                    )
+                    if direction == self.angle:
+                        dist_to_player *= 0.5
+                    if dist_to_player < best_score * 0.9:
+                        best_direction = direction
+                        break
         
         return best_direction
+    
+    def _choose_random_direction(self):
+        """Choose a random direction (avoid U-turn if possible)"""
+        tile_x, tile_y = self.current_tile_x, self.current_tile_y
+        
+        neighbors = self._get_road_neighbors(tile_x, tile_y)
+        
+        if not neighbors:
+            return self.angle
+        
+        # Calculate opposite direction
+        opposite = {
+            self.UP: self.DOWN,
+            self.DOWN: self.UP,
+            self.LEFT: self.RIGHT,
+            self.RIGHT: self.LEFT
+        }
+        
+        opposite_dir = opposite.get(self.angle, self.angle)
+        
+        # Try to pick non-backwards direction first
+        valid_directions = [d for (nx, ny, d) in neighbors if d != opposite_dir]
+        
+        if valid_directions:
+            return random.choice(valid_directions)
+        else:
+            # Only backwards is available (dead end)
+            return neighbors[0][2]
+    
+    def _move_towards_direction(self):
+        """Move in the current direction, staying aligned to road"""
+        tile_x, tile_y = self.current_tile_x, self.current_tile_y
+        tile_center_x, tile_center_y = self._get_pixel_center(tile_x, tile_y)
+        
+        # Get movement delta for current direction
+        dx, dy = 0, 0
+        if self.angle == self.UP:
+            dy = -self.speed
+        elif self.angle == self.DOWN:
+            dy = self.speed
+        elif self.angle == self.LEFT:
+            dx = -self.speed
+        elif self.angle == self.RIGHT:
+            dx = self.speed
+        
+        # Calculate new position
+        new_x = self.x + dx
+        new_y = self.y + dy
+        
+        # Check if we're still on road
+        if self.map_manager.is_on_road(new_x, new_y):
+            # If we're near the tile center, align us perfectly
+            # This helps with direction changes
+            new_tile_x, new_tile_y = self._get_tile_coords(new_x, new_y)
+            
+            # Check if we're crossing into a new tile
+            if new_tile_x != self.current_tile_x or new_tile_y != self.current_tile_y:
+                # Snap to center of current tile before crossing
+                # This ensures we make decisions at tile boundaries
+                self.x = tile_center_x
+                self.y = tile_center_y
+                self.current_tile_x, self.current_tile_y = new_tile_x, new_tile_y
+            else:
+                self.x = new_x
+                self.y = new_y
+        else:
+            # Can't move, try to center on current tile
+            self.x = tile_center_x
+            self.y = tile_center_y
     
     def update(self, player_x, player_y):
         # Calculate distance to player
         distance = math.sqrt((player_x - self.x) ** 2 + (player_y - self.y) ** 2)
         
         # Check if should chase
+        was_chasing = self.is_chasing
         if distance < POLICE_CHASE_RADIUS:
             self.is_chasing = True
             self.chase_target = (player_x, player_y)
         else:
             self.is_chasing = False
         
-        # Update intersection cooldown
-        if self.intersection_cooldown > 0:
-            self.intersection_cooldown -= 1
+        # Get current tile
+        new_tile_x, new_tile_y = self._get_tile_coords(self.x, self.y)
         
-        # Check if at intersection and can make a decision
-        at_intersection = self._is_at_intersection()
+        # Check if we've entered a new tile or are at tile center
+        tile_changed = (new_tile_x != self.current_tile_x) or (new_tile_y != self.current_tile_y)
         
-        if self.is_chasing and self.chase_target:
-            # When chasing, use improved pathfinding at intersections
-            if at_intersection and self.intersection_cooldown <= 0:
-                # Make decision at intersection
-                best_dir = self._get_best_direction_to_target(player_x, player_y)
-                if best_dir != self.angle:
-                    self.angle = best_dir
-                    self.intersection_cooldown = 30  # Prevent rapid direction changes
-        else:
-            # Patrol mode - continue straight, turn at intersections
-            if at_intersection and self.intersection_cooldown <= 0:
-                # Randomly choose direction (not backwards)
-                available = self._get_available_directions()
-                if available:
-                    # Filter out backwards direction
-                    opposite = (self.angle + 180) % 360
-                    valid = [d for d in available if d != opposite]
-                    if valid:
-                        self.angle = random.choice(valid)
-                    else:
-                        self.angle = random.choice(available)
-                    self.intersection_cooldown = 30
+        # Also check if we're at tile center (within tolerance)
+        tile_center_x, tile_center_y = self._get_pixel_center(new_tile_x, new_tile_y)
+        at_tile_center = (
+            abs(self.x - tile_center_x) < self.speed * 2 and
+            abs(self.y - tile_center_y) < self.speed * 2
+        )
+        
+        # Update current tile
+        self.current_tile_x = new_tile_x
+        self.current_tile_y = new_tile_y
+        
+        # Make direction decision at tile center or when tile changes
+        if tile_changed or at_tile_center:
+            if self.is_chasing:
+                # Chase mode: choose best direction
+                new_direction = self._choose_best_direction(player_x, player_y)
+                if new_direction != self.angle:
+                    self.angle = new_direction
+                    # Snap to tile center when changing direction
+                    self.x = tile_center_x
+                    self.y = tile_center_y
+            else:
+                # Patrol mode: random direction
+                if random.random() < 0.02:  # Occasionally change direction in patrol
+                    new_direction = self._choose_random_direction()
+                    if new_direction != self.angle:
+                        self.angle = new_direction
+                        self.x = tile_center_x
+                        self.y = tile_center_y
         
         # Move forward
-        radians = math.radians(self.angle - 90)
-        move_speed = self.speed if self.is_chasing else self.speed * 0.5
-        new_x = self.x + math.cos(radians) * move_speed
-        new_y = self.y + math.sin(radians) * move_speed
+        self._move_towards_direction()
         
-        # Check if we can move to new position
-        if self.map_manager.is_on_road(new_x, new_y):
-            self.x = new_x
-            self.y = new_y
-        else:
-            # If can't move, try to turn
-            if self.intersection_cooldown <= 0:
-                available = self._get_available_directions()
-                if available:
-                    # Try turning
-                    opposite = (self.angle + 180) % 360
-                    valid = [d for d in available if d != opposite]
-                    if valid:
-                        self.angle = random.choice(valid)
-                    else:
-                        self.angle = random.choice(available)
-                    self.intersection_cooldown = 20
-        
-        # Update siren animation
+        # Update siren animation when chasing
         self.siren_timer += 1
         if self.siren_timer > 15:
             self.siren_timer = 0
@@ -205,16 +302,21 @@ class PoliceCar:
             
             # Alternating red and blue lights
             if self.siren_active:
-                pygame.draw.circle(screen, (255, 0, 0, 150), (siren_x - 10, siren_y), 8)
-                pygame.draw.circle(screen, (0, 100, 255, 100), (siren_x + 10, siren_y), 8)
+                pygame.draw.circle(screen, (255, 0, 0), (siren_x - 10, siren_y), 8)
+                pygame.draw.circle(screen, (0, 100, 255), (siren_x + 10, siren_y), 8)
             else:
-                pygame.draw.circle(screen, (0, 100, 255, 150), (siren_x - 10, siren_y), 8)
-                pygame.draw.circle(screen, (255, 0, 0, 100), (siren_x + 10, siren_y), 8)
+                pygame.draw.circle(screen, (0, 100, 255), (siren_x - 10, siren_y), 8)
+                pygame.draw.circle(screen, (255, 0, 0), (siren_x + 10, siren_y), 8)
+            
+            # Also draw mini chase indicator on screen
+            mini_x = SCREEN_WIDTH - 30
+            mini_y = 50
+            pygame.draw.circle(screen, (255, 0, 0), (mini_x, mini_y), 10)
+            if self.siren_active:
+                pygame.draw.circle(screen, (255, 255, 255), (mini_x, mini_y), 5)
     
     def get_rect(self):
         return self.rect
-
-import random
 
 class PoliceManager:
     def __init__(self, map_manager):
